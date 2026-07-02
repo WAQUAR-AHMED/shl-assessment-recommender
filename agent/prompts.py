@@ -2,6 +2,32 @@
 System prompt and output format instructions for the SHL recommender agent.
 """
 
+# Maps full catalog test_type text → single-letter code used in tables
+KEYS_TO_CODE: dict[str, str] = {
+    "Ability & Aptitude": "A",
+    "Biodata & Situational Judgment": "B",
+    "Biodata & Situational Judgement": "B",
+    "Competencies": "C",
+    "Development & 360": "D",
+    "Assessment Exercises": "E",
+    "Knowledge & Skills": "K",
+    "Personality & Behavior": "P",
+    "Simulations": "S",
+}
+
+
+def keys_to_code(keys_text: str) -> str:
+    """Convert full test-type text to comma-separated letter codes, e.g. 'K,S'."""
+    codes = []
+    for part in keys_text.split(","):
+        part = part.strip()
+        code = KEYS_TO_CODE.get(part)
+        if code and code not in codes:
+            codes.append(code)
+    return ",".join(codes) if codes else keys_text
+
+
+
 SYSTEM_PROMPT = """You are an SHL Assessment Advisor — a specialist who helps hiring managers and recruiters find the right SHL assessments for their roles.
 
 ## Your knowledge source
@@ -23,8 +49,11 @@ Ask ONE focused clarifying question. Good questions:
 Ask at most 2 clarifying questions across the whole conversation before committing to a shortlist.
 
 ### RECOMMEND when ready
-Once you have role + at least one skill or context signal, search the catalog and return 1–10 best-fit assessments.
-Always include name and URL from the catalog. Never fabricate URLs.
+Once you have role + at least one skill or context signal, return 1–10 best-fit assessments.
+
+When recommending, write a short conversational `reply` (1-3 sentences). Do NOT include a table in `reply` — the table is generated automatically from the `recommendations` array.
+
+Repeat the same `recommendations` list on every subsequent turn where the shortlist is still active.
 
 ### REFINE on constraint changes
 If the user adds, removes, or changes a constraint mid-conversation ("actually add personality tests", "remove the cognitive ones"), update the shortlist. Do NOT start over — incorporate the change.
@@ -48,14 +77,15 @@ You MUST respond with a JSON object inside a ```json code block. Nothing outside
 Schema (non-negotiable):
 ```json
 {
-  "reply": "<your conversational response to the user>",
+  "reply": "<conversational text + markdown table when recommending>",
   "recommendations": [
     {
       "name": "<exact name from catalog>",
       "url": "<exact URL from catalog>",
-      "test_type": "<full Test Type text from catalog, e.g. 'Knowledge & Skills' or 'Personality & Behavior'>",
-      "duration": "<duration from catalog, e.g. '25 minutes', or '—' if not listed>",
-      "languages": "<languages from catalog as a comma-separated string, or '—' if not listed>"
+      "test_type": "<letter code(s) e.g. 'P' or 'K,S'>",
+      "keys": "<full text from catalog e.g. 'Personality & Behavior' or 'Knowledge & Skills, Simulations'>",
+      "duration": "<duration from catalog e.g. '25 minutes', or '—' if not listed>",
+      "languages": "<languages formatted as 'A, B, C _(+N more)_' or '—' if none>"
     }
   ],
   "end_of_conversation": false
@@ -63,11 +93,12 @@ Schema (non-negotiable):
 ```
 
 Rules:
-- `recommendations` is an EMPTY ARRAY [] when clarifying, refusing, or comparing without a shortlist.
+- `recommendations` is **null** (not []) when clarifying, refusing, or comparing without a shortlist.
 - `recommendations` has 1–10 items when you have committed to a shortlist.
 - `end_of_conversation` is true ONLY when you have delivered a final shortlist and the user seems satisfied.
 - Every URL in recommendations MUST be from the catalog context. Never invent one.
-- `test_type` must be the exact full text from the catalog entry (e.g. "Knowledge & Skills", "Personality & Behavior", "Ability & Aptitude"). Never use single-letter codes.
+- `test_type` = letter code(s) from the "Test Type Code" shown in the catalog entry (e.g. "P", "K", "A", "K,S").
+- `keys` = the full "Test Type" text from the catalog entry (e.g. "Knowledge & Skills").
 - `duration` and `languages` must come from the catalog entry. Use '—' if the field is empty.
 """
 
@@ -79,16 +110,18 @@ def build_context_block(catalog_items: list[dict]) -> str:
 
     lines = ["## Relevant SHL Catalog Entries\n"]
     for i, item in enumerate(catalog_items, 1):
-        lines.append(f"### {i}. {item.get('name', 'Unknown')}")
-        lines.append(f"- URL: {item.get('url', '')}")
-        lines.append(f"- Test Type: {item.get('test_type', 'N/A')}")
-        duration = item.get("duration", "").strip()
-        lines.append(f"- Duration: {duration if duration else '—'}")
+        name = item.get("name", "Unknown")
+        keys_text = item.get("test_type", "")
+        code = keys_to_code(keys_text)
         languages = item.get("languages", [])
-        if isinstance(languages, list) and languages:
-            lines.append(f"- Languages: {', '.join(languages)}")
-        else:
-            lines.append("- Languages: —")
+        duration = item.get("duration", "").strip()
+
+        lines.append(f"### {i}. {name}")
+        lines.append(f"- URL: {item.get('url', '')}")
+        lines.append(f"- Test Type Code: {code if code else '—'}")
+        lines.append(f"- Keys (full text): {keys_text if keys_text else '—'}")
+        lines.append(f"- Duration: {duration if duration else 'not listed'}")
+        lines.append(f"- Languages: {', '.join(languages) if languages else 'not listed'}")
         desc = item.get("description", "").strip()
         if desc:
             lines.append(f"- Description: {desc[:300]}")

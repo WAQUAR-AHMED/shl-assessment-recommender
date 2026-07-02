@@ -56,7 +56,7 @@ def build_index():
     print(f"Loaded {len(catalog)} items from catalog")
 
     print(f"Loading embedding model: {MODEL_NAME}")
-    model = SentenceTransformer(MODEL_NAME)
+    model = SentenceTransformer(MODEL_NAME, device="cpu")
 
     documents = [build_document(item) for item in catalog]
     print(f"Encoding {len(documents)} documents...")

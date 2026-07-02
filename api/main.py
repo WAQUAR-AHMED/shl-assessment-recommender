@@ -8,6 +8,7 @@ Endpoints:
 
 import os
 from contextlib import asynccontextmanager
+from typing import Optional
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
@@ -30,11 +31,14 @@ class Recommendation(BaseModel):
     name: str
     url: str
     test_type: str
+    keys: str = ""
+    duration: str = ""
+    languages: str = ""
 
 
 class ChatResponse(BaseModel):
     reply: str
-    recommendations: list[Recommendation]
+    recommendations: Optional[list[Recommendation]] = None
     end_of_conversation: bool
 
 
@@ -95,15 +99,19 @@ def chat_endpoint(request: ChatRequest):
     from agent.agent import chat
     result = chat(messages)
 
+    recs = result.get("recommendations")
     return ChatResponse(
         reply=result["reply"],
         recommendations=[
             Recommendation(
                 name=r["name"],
                 url=r["url"],
-                test_type=r["test_type"],
+                test_type=r.get("test_type", ""),
+                keys=r.get("keys", ""),
+                duration=r.get("duration", ""),
+                languages=r.get("languages", ""),
             )
-            for r in result.get("recommendations", [])
-        ],
+            for r in recs
+        ] if recs else None,
         end_of_conversation=result.get("end_of_conversation", False),
     )

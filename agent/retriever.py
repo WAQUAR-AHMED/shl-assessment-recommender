@@ -27,7 +27,7 @@ class CatalogRetriever:
         self.model_name: str = bundle["model_name"]
         self.dim: int = bundle["dim"]
         self.index = faiss.deserialize_index(bundle["index"])
-        self.model = SentenceTransformer(self.model_name)
+        self.model = SentenceTransformer(self.model_name, device="cpu")
 
     def search(self, query: str, top_k: int = 10) -> list[dict]:
         """

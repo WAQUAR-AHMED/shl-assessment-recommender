@@ -12,6 +12,23 @@ import re
 
 import google.generativeai as genai
 
+HEADER = "| # | Name | Test Type | Keys | Duration | Languages | URL |"
+DIVIDER = "|---|------|-----------|------|----------|-----------|-----|"
+
+
+def build_table(recs: list[dict]) -> str:
+    """Build the markdown recommendations table from the structured list."""
+    rows = [HEADER, DIVIDER]
+    for i, r in enumerate(recs, 1):
+        name = r.get("name", "")
+        tt = r.get("test_type", "")
+        keys = r.get("keys", "")
+        dur = r.get("duration", "") or "-"
+        lang = r.get("languages", "") or "-"
+        url = r.get("url", "")
+        rows.append(f"| {i} | {name} | {tt} | {keys} | {dur} | {lang} | <{url}> |")
+    return "\n".join(rows)
+
 from agent.prompts import (
     SYSTEM_PROMPT,
     build_context_block,
@@ -43,7 +60,7 @@ GEMINI_MODEL = "gemini-2.5-flash"
 
 EMPTY_RESPONSE = {
     "reply": "I'm sorry, I encountered an error. Could you rephrase your question?",
-    "recommendations": [],
+    "recommendations": None,
     "end_of_conversation": False,
 }
 
@@ -94,41 +111,58 @@ def validate_and_clean_response(raw: dict, catalog_urls: set[str]) -> dict:
     if not reply:
         reply = "I'm here to help you find the right SHL assessment. Could you tell me more about the role?"
 
-    recs = raw.get("recommendations", [])
-    if not isinstance(recs, list):
-        recs = []
+    recs_raw = raw.get("recommendations")
+    # null / missing means no recommendations this turn
+    if not isinstance(recs_raw, list) or len(recs_raw) == 0:
+        recs_raw = None
 
-    clean_recs = []
-    for rec in recs:
-        if not isinstance(rec, dict):
-            continue
-        url = rec.get("url", "")
-        name = rec.get("name", "")
-        # Reject any URL not in the scraped catalog
-        if url and url not in catalog_urls:
-            # Try to find the right URL by name
-            retriever = get_retriever()
-            found = retriever.get_by_name(name)
-            if found:
-                url = found.get("url", "")
-            else:
-                continue  # drop hallucinated item
-        if name and url:
-            clean_recs.append({
-                "name": name,
-                "url": url,
-                "test_type": str(rec.get("test_type", "")),
-                "duration": str(rec.get("duration", "—")).strip() or "—",
-                "languages": str(rec.get("languages", "—")).strip() or "—",
-            })
+    clean_recs = None
+    if recs_raw:
+        clean_recs = []
+        for rec in recs_raw:
+            if not isinstance(rec, dict):
+                continue
+            url = rec.get("url", "")
+            name = rec.get("name", "")
+            # Reject any URL not in the scraped catalog
+            if url and url not in catalog_urls:
+                retriever = get_retriever()
+                found = retriever.get_by_name(name)
+                if found:
+                    url = found.get("url", "")
+                else:
+                    continue  # drop hallucinated item
+            if name and url:
+                def _clean_field(val) -> str:
+                    s = str(val).strip() if val is not None else ""
+                    # Normalize any placeholder for "empty" to a plain dash
+                    if not s or s in ("—", "–", "�", "-", "not listed", "N/A", "n/a"):
+                        return "-"
+                    return s
 
-    # Cap at 10
-    clean_recs = clean_recs[:10]
+                clean_recs.append({
+                    "name": name,
+                    "url": url,
+                    "test_type": str(rec.get("test_type", "")).strip(),
+                    "keys": str(rec.get("keys", "")).strip(),
+                    "duration": _clean_field(rec.get("duration")),
+                    "languages": _clean_field(rec.get("languages")),
+                })
+        # Cap at 10; treat empty list as null
+        clean_recs = clean_recs[:10] or None
 
     end_of_conv = bool(raw.get("end_of_conversation", False))
     # Only allow end_of_conversation=True if there are recommendations
     if end_of_conv and not clean_recs:
         end_of_conv = False
+
+    # Always strip any table the LLM added to reply — we generate the canonical one
+    lines = reply.splitlines()
+    reply = "\n".join(l for l in lines if not l.strip().startswith("|")).strip()
+
+    # Append our canonical table when there are recommendations
+    if clean_recs:
+        reply = reply + "\n\n" + build_table(clean_recs)
 
     return {
         "reply": reply,
@@ -181,7 +215,7 @@ def chat(messages: list[dict]) -> dict:
         # Fallback: if LLM returned plain text instead of JSON
         return {
             "reply": raw_text.strip()[:1000] if raw_text else EMPTY_RESPONSE["reply"],
-            "recommendations": [],
+            "recommendations": None,
             "end_of_conversation": False,
         }
 

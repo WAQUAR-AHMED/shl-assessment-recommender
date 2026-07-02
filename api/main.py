@@ -7,7 +7,6 @@ Endpoints:
 """
 
 import os
-from contextlib import asynccontextmanager
 from typing import Optional
 
 from dotenv import load_dotenv
@@ -42,27 +41,10 @@ class ChatResponse(BaseModel):
     end_of_conversation: bool
 
 
-# --- Lifespan: warm up retriever on startup ---
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Pre-load the FAISS index and embedding model so the first /chat
-    # call doesn't pay the cold-start penalty inside the 30s timeout.
-    try:
-        from agent.retriever import get_retriever
-        get_retriever()
-        print("Retriever loaded successfully")
-    except FileNotFoundError as e:
-        print(f"WARNING: {e}")
-        print("Run python indexer/build_index.py to build the index before starting.")
-    yield
-
-
 app = FastAPI(
     title="SHL Assessment Recommender",
     description="Conversational agent that recommends SHL Individual Test assessments.",
     version="1.0.0",
-    lifespan=lifespan,
 )
 
 
